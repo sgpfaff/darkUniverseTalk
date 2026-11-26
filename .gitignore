@@ -1,0 +1,11 @@
+.venv/
+data/raw/
+media/raw/
+sim/out/
+# movies go up as release assets, not in git; third-party clips are never re-hosted
+*.mp4
+*.avi
+media/mp4/
+notes/
+deck/
+__pycache__/

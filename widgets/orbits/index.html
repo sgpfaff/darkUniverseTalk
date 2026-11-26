@@ -1,0 +1,557 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Weighing a Galaxy</title>
+<style>
+:root{
+  --bg:#0a0d16; --panel:#111626; --panel2:#1a2035; --text:#eef1f8; --muted:#9ea8c2; --line:#2b3354;
+  --star:#ffd27a; --vis:#ffb347; --data:#5ad1ff; --dm:#c58fff; --total:#ffffff;
+}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--text);
+  font-family:system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;font-size:18px;line-height:1.35}
+body{padding:10px 16px;min-height:100vh;display:flex;flex-direction:column;gap:8px}
+.head{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.tabs{display:inline-flex;gap:6px;background:var(--panel);padding:4px;border-radius:10px}
+.tabs button{border:0;background:transparent;color:var(--muted);font:inherit;font-size:1rem;padding:7px 14px;border-radius:7px;cursor:pointer}
+.tabs button.on{background:var(--panel2);color:var(--text);box-shadow:inset 0 0 0 1px var(--line)}
+select{font:inherit;font-size:1rem;color:var(--text);background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:7px 10px;cursor:pointer}
+.stage{display:grid;grid-template-columns:auto minmax(0,1fr);gap:14px;height:max(300px,min(calc(100vh - 232px),720px))}
+.panel{position:relative;background:var(--panel);border-radius:12px;overflow:hidden}
+.panel canvas{display:block;width:100%;height:100%;touch-action:none}
+#viewWrap{aspect-ratio:1/1;height:100%}
+#plotWrap{display:flex;flex-direction:column}
+#plotWrap canvas{flex:1;min-height:0}
+.legend{display:flex;flex-wrap:wrap;gap:6px 16px;padding:4px 14px 10px;font-size:.88rem;color:var(--muted);min-height:1.6em}
+.legend span{display:inline-flex;align-items:center;gap:7px}
+.legend i{display:inline-block;width:22px;height:0;border-top:3px solid}
+.legend i.dot{width:9px;height:9px;border:0;border-radius:50%}
+.legend i.dash{border-top-style:dashed}
+.top{position:absolute;top:8px;left:12px;right:12px;display:flex;justify-content:space-between;align-items:center;color:var(--muted);font-size:.9rem;pointer-events:none}
+.tbar{pointer-events:auto;display:flex;gap:6px;align-items:center}
+.tbar button{font:inherit;font-size:.85rem;color:var(--text);background:rgba(26,32,53,.85);border:1px solid var(--line);border-radius:7px;padding:3px 9px;cursor:pointer;min-height:30px}
+.tbar button.on{background:#24406a;border-color:var(--data)}
+.tbar input{width:80px;accent-color:var(--data)}
+.badge{position:absolute;top:46px;left:50%;transform:translateX(-50%);pointer-events:none;white-space:nowrap;
+  font-size:.82rem;font-weight:650;letter-spacing:.05em;padding:3px 12px;border-radius:999px;border:1.5px solid;background:rgba(10,13,22,.8)}
+.badge.pred{color:var(--vis);border-color:var(--vis);border-style:dashed}
+.badge.meas{color:var(--data);border-color:var(--data)}
+.readout{position:absolute;left:12px;bottom:10px;pointer-events:none;font-size:.9rem;background:rgba(10,13,22,.85);
+  border:1px solid var(--line);border-radius:8px;padding:5px 10px}
+.readout b{color:var(--text)}
+.controls{background:var(--panel);border-radius:12px;padding:8px 14px;display:flex;flex-wrap:wrap;align-items:center;gap:8px 20px;min-height:52px}
+label.slider{display:flex;align-items:center;gap:10px;font-size:.95rem}
+label.slider input{width:130px;accent-color:var(--data)}
+label.slider output{min-width:4.5em;color:var(--muted);font-variant-numeric:tabular-nums}
+button.b{font:inherit;font-size:.92rem;color:var(--text);background:var(--panel2);border:1px solid var(--line);
+  border-radius:8px;padding:5px 11px;cursor:pointer;min-height:36px;display:inline-flex;gap:8px;align-items:center}
+button.b:hover{border-color:#4a5682}
+button.b.on{background:#24406a;border-color:var(--data)}
+button.b .n{display:inline-grid;place-items:center;width:1.45em;height:1.45em;border-radius:50%;background:var(--line);font-size:.82rem}
+button.b.on .n{background:var(--data);color:#07101d}
+#status{font-size:.95rem;color:var(--muted)}
+#status b{color:var(--text)}
+.fit{font-weight:650}.fit.low{color:#ff9a7a}.fit.good{color:#7dffb0}.fit.high{color:#ffd27a}
+.hidden{display:none!important}
+footer{color:#5f6884;font-size:.7rem;margin-top:auto}
+@media (max-width:820px){
+  .stage{grid-template-columns:1fr;height:auto}
+  #viewWrap{height:auto;width:100%}
+  #plotWrap{height:50vh}
+  label.slider input{width:110px}
+}
+</style>
+</head>
+<body>
+<div class="head">
+  <div class="tabs" role="tablist">
+    <button id="tabToy" class="on" role="tab">Toy galaxy</button>
+    <button id="tabReal" role="tab">NGC 3198</button>
+    <button id="tabFit" role="tab">Fit a galaxy</button>
+  </div>
+  <select id="galaxy" class="hidden" aria-label="Galaxy"></select>
+</div>
+
+<div class="stage">
+  <div class="panel" id="viewWrap">
+    <canvas id="view"></canvas>
+    <div class="top"><span id="clock"></span>
+      <span class="tbar"><button id="realistic" class="hidden" title="Realistic profiles and orbits">Realistic</button>
+        <button id="play" title="Pause / play">❚❚</button><button id="lineUp" title="Line the stars up again">↺</button>
+        <input type="range" id="tspeed" min="0.25" max="4" step="0.05" value="1" title="Time speed"></span></div>
+    <div class="badge hidden" id="badge"></div>
+    <div class="readout hidden" id="readout"></div>
+  </div>
+  <div class="panel" id="plotWrap">
+    <canvas id="plot"></canvas>
+    <div class="legend" id="legend"></div>
+  </div>
+</div>
+
+<div class="controls" id="ctlToy">
+  <label class="slider">Mass <input type="range" id="mass" min="20" max="200" step="5" value="100"><output id="massO"></output></label>
+  <label class="slider">How spread out <input type="range" id="spread" min="3" max="55" step="0.5" value="20"><output id="spreadO"></output></label>
+</div>
+
+<div class="controls hidden" id="ctlReal">
+  <button class="b on stepBtn" data-step="1"><span class="n">1</span>See</button>
+  <button class="b stepBtn" data-step="2"><span class="n">2</span>Predict</button>
+  <button class="b stepBtn" data-step="3"><span class="n">3</span>Measure</button>
+  <button class="b stepBtn" data-step="4"><span class="n">4</span>Add invisible matter</button>
+  <label class="slider hidden haloCtl">Invisible mass <input type="range" id="hmass" min="0" max="400" step="5" value="0"><output id="hmassO"></output></label>
+  <label class="slider hidden haloCtl">How spread out <input type="range" id="hspread" min="10" max="150" step="1" value="30"><output id="hspreadO"></output></label>
+  <button class="b hidden haloCtl" id="bestFit">Best match</button>
+  <span id="status" class="hidden"></span>
+</div>
+
+<footer id="footer"></footer>
+
+<script id="galData" type="application/json">[{"id": "NGC3198", "name": "NGC 3198", "desc": "classic spiral", "distance_Mpc": 13.8, "Y": 0.605, "Yb": 0.847, "r": [0.32, 0.64, 0.96, 1.28, 1.61, 1.93, 2.24, 2.57, 2.89, 3.21, 3.54, 3.85, 4.17, 4.5, 4.82, 5.15, 5.46, 5.78, 6.1, 6.43, 6.74, 7.06, 8.04, 9.04, 10.04, 11.04, 12.05, 14.05, 16.07, 18.13, 20.05, 22.12, 24.03, 26.1, 28.16, 30.08, 32.14, 34.06, 36.12, 38.19, 40.1, 42.17, 44.08], "v": [24.4, 43.3, 45.5, 58.5, 68.8, 76.9, 82.0, 86.9, 97.6, 100.0, 107.0, 113.0, 117.0, 119.0, 127.0, 132.0, 134.0, 137.0, 140.0, 142.0, 144.0, 146.0, 147.0, 148.0, 152.0, 155.0, 156.0, 157.0, 153.0, 153.0, 154.0, 153.0, 150.0, 149.0, 148.0, 146.0, 147.0, 148.0, 148.0, 149.0, 150.0, 150.0, 149.0], "ev": [35.9, 16.3, 16.1, 15.4, 7.61, 10.3, 8.09, 7.6, 3.03, 5.31, 7.51, 7.32, 5.21, 5.67, 5.39, 4.34, 2.36, 0.89, 2.84, 0.88, 1.23, 1.57, 3.0, 3.0, 2.0, 2.0, 2.0, 2.0, 2.0, 2.0, 2.0, 2.0, 2.0, 2.0, 2.0, 2.0, 2.0, 2.0, 2.0, 2.0, 2.0, 3.0, 3.0], "vgas": [0.0, 0.0, 0.0, 0.35, 0.15, -0.05, -0.47, -0.95, -1.43, -1.14, -0.39, 0.36, 1.52, 3.07, 4.63, 6.02, 7.16, 8.31, 9.46, 10.61, 11.77, 12.87, 16.39, 20.03, 23.68, 27.08, 30.11, 34.48, 36.43, 37.76, 39.83, 40.92, 41.77, 43.71, 45.41, 45.29, 44.56, 44.81, 45.9, 46.75, 47.48, 48.93, 47.84], "vdisk": [63.28, 73.66, 78.98, 82.7, 84.22, 83.17, 87.04, 88.91, 88.98, 93.81, 101.22, 108.53, 115.51, 120.51, 125.42, 129.4, 133.15, 136.45, 139.41, 141.85, 142.32, 140.94, 135.68, 130.79, 128.1, 126.67, 124.98, 118.12, 108.22, 101.1, 96.4, 91.56, 87.03, 82.67, 79.06, 76.07, 73.27, 70.91, 68.62, 66.59, 64.84, 63.1, 61.63], "vbul": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], "sbdisk": [1084.92, 590.57, 410.97, 329.34, 268.62, 247.67, 227.56, 205.02, 200.2, 208.58, 208.47, 196.07, 179.96, 164.19, 150.99, 138.08, 126.0, 113.63, 101.19, 86.52, 70.23, 57.67, 40.74, 31.83, 26.64, 21.02, 15.42, 6.42, 2.95, 2.39, 1.44, 0.72, 0.28, 0.16, 0.08, 0.04, 0.02, 0.01, 0.01, 0.0, 0.0, 0.0, 0.0], "sbbul": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], "halo_rc": 3.282, "halo_Vinf": 141.85, "tracers": [5.15, 9.04, 16.07, 22.12, 24.03, 32.14, 38.19, 40.1]}, {"id": "NGC2403", "name": "NGC 2403", "desc": "nearby spiral", "distance_Mpc": 3.16, "Y": 0.8, "Yb": 1.12, "r": [0.16, 0.26, 0.36, 0.46, 0.56, 0.66, 0.76, 0.86, 0.96, 1.06, 1.16, 1.27, 1.36, 1.47, 1.57, 1.67, 1.77, 1.87, 1.97, 2.08, 2.18, 2.28, 2.37, 2.47, 2.57, 2.68, 2.78, 2.88, 2.98, 3.08, 3.19, 3.29, 3.39, 3.49, 3.59, 3.69, 3.79, 3.9, 3.99, 4.47, 4.97, 5.47, 5.96, 6.46, 6.96, 7.45, 7.95, 8.45, 8.94, 9.44, 9.94, 10.43, 10.93, 11.43, 11.92, 12.42, 12.92, 13.42, 13.91, 14.41, 14.91, 15.4, 15.9, 16.4, 16.89, 17.39, 17.89, 18.38, 18.88, 19.38, 19.87, 20.37, 20.87], "v": [24.5, 35.3, 43.2, 52.0, 60.9, 65.8, 71.7, 74.6, 74.6, 76.6, 78.5, 83.4, 86.4, 87.4, 90.3, 93.3, 93.3, 95.2, 97.2, 99.1, 98.2, 98.2, 98.2, 97.2, 98.2, 98.2, 98.2, 99.1, 100.0, 102.0, 101.0, 101.0, 103.0, 107.0, 110.0, 112.0, 114.0, 118.0, 118.0, 118.0, 121.0, 124.0, 125.0, 126.0, 126.0, 126.0, 126.0, 127.0, 128.0, 128.0, 127.0, 127.0, 128.0, 130.0, 130.0, 132.0, 133.0, 133.0, 133.0, 133.0, 134.0, 134.0, 133.0, 134.0, 134.0, 136.0, 136.0, 135.0, 133.0, 134.0, 136.0, 135.0, 134.0], "ev": [2.83, 2.46, 1.12, 1.25, 2.93, 1.25, 1.25, 1.6, 1.03, 1.12, 1.6, 1.8, 1.6, 1.41, 1.41, 1.6, 1.41, 1.25, 1.6, 2.02, 2.02, 1.6, 1.0, 1.12, 1.41, 1.12, 1.6, 2.69, 2.69, 3.16, 3.4, 3.4, 2.93, 2.46, 2.46, 3.4, 5.1, 5.1, 4.85, 5.36, 2.57, 0.22, 0.88, 0.45, 0.55, 0.45, 0.24, 1.45, 1.12, 1.68, 2.56, 1.24, 0.21, 1.13, 2.23, 2.68, 2.68, 3.37, 3.81, 2.56, 0.56, 0.79, 0.67, 2.35, 4.13, 3.91, 6.38, 8.39, 7.83, 6.26, 5.6, 5.24, 3.12], "vgas": [0.0, 0.0, 1.92, 2.29, 2.64, 3.0, 3.34, 3.68, 4.02, 4.37, 4.75, 5.15, 5.51, 5.76, 5.98, 6.21, 6.42, 6.61, 6.81, 7.01, 7.27, 7.54, 7.81, 8.25, 8.77, 9.31, 9.95, 10.97, 11.96, 13.06, 14.06, 15.05, 16.15, 17.15, 18.14, 19.24, 20.24, 21.03, 21.83, 25.72, 27.81, 29.41, 30.7, 31.7, 33.29, 34.99, 36.58, 38.38, 39.97, 41.47, 42.57, 43.96, 45.06, 45.76, 46.15, 46.65, 46.95, 46.75, 46.25, 45.95, 45.66, 45.26, 44.76, 44.16, 43.36, 42.67, 41.87, 41.07, 40.27, 39.87, 39.87, 39.87, 39.87], "vdisk": [23.21, 35.33, 46.97, 56.68, 63.77, 67.56, 70.83, 72.8, 74.87, 77.12, 79.47, 82.18, 85.19, 87.94, 90.77, 93.98, 96.86, 99.21, 101.42, 103.79, 106.07, 106.73, 106.19, 105.57, 105.08, 104.39, 103.8, 103.16, 102.68, 102.46, 102.29, 102.51, 102.82, 103.06, 102.95, 103.12, 102.93, 102.5, 101.99, 99.49, 97.06, 94.4, 91.13, 87.9, 84.95, 81.98, 79.11, 76.42, 74.09, 71.75, 69.58, 67.61, 65.75, 64.12, 62.55, 61.06, 59.67, 58.37, 57.26, 56.12, 55.05, 54.06, 53.11, 52.26, 51.43, 50.61, 49.84, 49.16, 48.46, 47.78, 47.15, 46.52, 45.97], "vbul": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], "sbdisk": [1105.79, 1006.36, 938.26, 789.78, 624.65, 511.64, 469.31, 402.53, 381.19, 359.63, 345.41, 332.26, 317.57, 297.25, 286.72, 271.01, 252.38, 231.06, 214.5, 203.15, 177.77, 143.26, 125.45, 115.5, 108.64, 99.02, 91.66, 86.76, 83.79, 81.8, 78.36, 75.36, 71.99, 67.49, 62.39, 56.77, 52.43, 47.97, 44.58, 31.94, 24.17, 15.97, 11.31, 7.9, 5.51, 3.88, 2.71, 1.9, 1.34, 0.93, 0.65, 0.46, 0.32, 0.22, 0.16, 0.11, 0.08, 0.05, 0.04, 0.03, 0.02, 0.01, 0.01, 0.01, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], "sbbul": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], "halo_rc": 4.528, "halo_Vinf": 148.4, "tracers": [1.87, 4.47, 8.94, 9.94, 13.42, 14.91, 17.89, 19.87]}, {"id": "NGC2841", "name": "NGC 2841", "desc": "giant spiral", "distance_Mpc": 14.1, "Y": 0.8, "Yb": 1.12, "r": [3.44, 3.77, 4.13, 4.47, 4.8, 5.13, 5.48, 5.83, 6.16, 6.51, 6.86, 7.18, 7.51, 7.85, 8.21, 8.57, 8.9, 9.24, 9.6, 9.93, 10.27, 10.6, 10.93, 11.27, 12.31, 14.35, 16.4, 18.48, 20.57, 22.51, 24.59, 26.68, 28.77, 30.7, 32.79, 34.88, 36.96, 38.9, 40.99, 43.08, 45.16, 47.1, 49.19, 51.27, 53.36, 55.3, 57.38, 59.47, 61.56, 63.64], "v": [285.0, 297.0, 303.0, 306.0, 307.0, 304.0, 308.0, 313.0, 314.0, 315.0, 317.0, 320.0, 316.0, 318.0, 321.0, 323.0, 321.0, 323.0, 323.0, 322.0, 321.0, 323.0, 322.0, 321.0, 323.0, 319.0, 308.0, 299.0, 299.0, 298.0, 296.0, 293.0, 289.0, 289.0, 288.0, 285.0, 283.0, 275.0, 272.0, 271.0, 274.0, 277.0, 281.0, 286.0, 282.0, 283.0, 288.0, 287.0, 289.0, 294.0], "ev": [14.4, 13.6, 8.47, 5.93, 5.93, 8.47, 8.47, 12.7, 9.32, 6.78, 8.47, 7.63, 20.5, 23.4, 8.48, 8.66, 12.7, 11.0, 10.4, 13.6, 13.6, 9.32, 11.9, 11.0, 4.24, 4.24, 4.24, 5.66, 5.66, 5.66, 5.66, 4.24, 4.24, 4.24, 4.24, 4.24, 2.83, 2.83, 2.83, 2.83, 4.24, 4.24, 4.24, 4.24, 4.24, 4.24, 5.66, 5.66, 7.07, 7.07], "vgas": [-0.57, -0.57, -0.43, -0.1, -0.19, -0.28, -0.38, -0.48, -0.53, 3.83, 8.02, 12.15, 16.24, 20.27, 24.66, 27.1, 29.42, 31.74, 34.31, 36.63, 38.95, 41.02, 43.22, 45.42, 52.25, 56.77, 51.89, 48.35, 54.45, 63.61, 66.17, 61.9, 58.85, 57.01, 57.38, 60.43, 64.09, 66.9, 68.61, 68.98, 67.76, 65.19, 62.26, 60.55, 60.55, 62.39, 64.95, 67.27, 68.49, 68.73], "vdisk": [163.4, 171.13, 180.88, 188.37, 194.64, 200.57, 206.64, 211.29, 215.14, 221.84, 227.72, 231.73, 235.48, 239.96, 243.42, 245.15, 245.8, 245.24, 244.14, 243.64, 243.6, 243.38, 243.08, 242.44, 237.3, 222.06, 207.98, 196.87, 185.72, 176.98, 168.93, 161.21, 153.59, 147.56, 141.95, 136.82, 132.38, 128.66, 124.87, 121.52, 118.47, 115.75, 113.11, 110.59, 108.3, 106.31, 104.23, 102.32, 100.51, 98.76], "vbul": [239.5, 229.25, 219.24, 210.91, 203.54, 196.88, 190.44, 184.57, 179.57, 174.68, 170.15, 166.32, 162.63, 159.08, 155.54, 152.23, 149.38, 146.61, 143.83, 141.42, 139.06, 136.88, 134.8, 132.75, 127.02, 117.64, 110.04, 103.67, 98.26, 93.93, 89.87, 86.28, 83.08, 80.43, 77.82, 75.46, 73.3, 71.45, 69.61, 67.9, 66.31, 64.93, 63.54, 62.24, 61.01, 59.93, 58.83, 57.79, 56.8, 55.86], "sbdisk": [560.42, 537.66, 507.23, 465.98, 438.69, 413.05, 383.91, 352.6, 340.73, 329.32, 300.88, 276.7, 259.76, 241.28, 214.54, 187.05, 167.67, 150.42, 136.11, 126.37, 118.7, 108.16, 97.33, 86.07, 60.76, 30.36, 19.68, 11.59, 7.0, 4.66, 3.04, 1.15, 0.69, 0.41, 0.23, 0.13, 0.07, 0.04, 0.02, 0.01, 0.01, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], "sbbul": [13.23, 5.28, 1.94, 0.76, 0.3, 0.12, 0.05, 0.02, 0.01, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], "halo_rc": 4.349, "halo_Vinf": 259.34, "tracers": [9.6, 20.57, 22.51, 34.88, 36.96, 47.1, 53.36, 59.47]}, {"id": "NGC7814", "name": "NGC 7814", "desc": "bulge-heavy", "distance_Mpc": 14.4, "Y": 0.465, "Yb": 0.651, "r": [0.63, 1.72, 2.79, 3.91, 5.03, 6.14, 7.26, 8.37, 9.5, 10.65, 11.74, 12.82, 14.01, 15.09, 16.18, 17.36, 18.44, 19.53], "v": [265.0, 250.0, 233.0, 230.0, 228.0, 228.0, 227.0, 226.0, 223.0, 219.0, 216.0, 214.0, 214.0, 214.0, 214.0, 214.0, 214.0, 214.0], "ev": [15.0, 15.0, 7.29, 6.45, 5.37, 5.16, 5.94, 3.0, 3.92, 2.9, 2.55, 2.55, 3.07, 3.61, 4.46, 5.07, 4.78, 4.87], "vgas": [-0.69, -2.33, -3.94, -5.06, -3.48, 1.4, -1.38, 5.96, 11.22, 16.09, 18.57, 19.07, 17.78, 20.16, 23.24, 23.44, 23.34, 22.64], "vdisk": [39.69, 81.63, 104.82, 118.95, 122.96, 120.03, 115.88, 113.5, 109.97, 105.99, 102.02, 97.84, 93.27, 89.43, 85.93, 82.48, 79.67, 77.35], "vbul": [345.22, 298.99, 255.24, 225.3, 203.41, 186.27, 172.25, 160.83, 151.12, 142.79, 136.04, 130.19, 124.54, 120.01, 115.89, 111.88, 108.55, 105.49], "sbdisk": [482.94, 314.38, 206.27, 132.93, 76.78, 47.7, 31.38, 22.99, 14.94, 9.9, 6.36, 4.05, 2.46, 1.62, 1.06, 0.66, 0.43, 0.0], "sbbul": [6648.99, 709.44, 199.44, 74.66, 26.96, 9.82, 3.55, 1.29, 0.47, 0.16, 0.06, 0.02, 0.01, 0.0, 0.0, 0.0, 0.0, 0.0], "halo_rc": 2.476, "halo_Vinf": 205.95, "tracers": [3.91, 6.14, 7.26, 10.65, 11.74, 15.09, 16.18, 17.36]}, {"id": "DDO154", "name": "DDO 154", "desc": "dwarf", "distance_Mpc": 4.04, "Y": 0.8, "Yb": 1.12, "r": [0.49, 0.99, 1.48, 1.97, 2.47, 2.96, 3.46, 3.95, 4.44, 4.94, 5.43, 5.92], "v": [13.8, 21.6, 28.9, 34.3, 38.2, 42.0, 44.6, 46.3, 47.4, 48.2, 47.4, 45.5], "ev": [1.6, 0.8, 0.7, 0.5, 0.4, 0.2, 0.2, 0.2, 0.3, 0.6, 0.7, 1.3], "vgas": [3.74, 7.46, 10.87, 13.32, 14.77, 16.2, 17.6, 17.91, 17.48, 16.93, 16.28, 15.64], "vdisk": [12.31, 14.55, 12.95, 11.54, 10.18, 9.16, 8.37, 7.77, 7.29, 6.89, 6.55, 6.26], "vbul": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], "sbdisk": [15.93, 5.52, 1.26, 0.29, 0.08, 0.02, 0.01, 0.0, 0.0, 0.0, 0.0, 0.0], "sbbul": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], "halo_rc": 1.656, "halo_Vinf": 57.39, "tracers": [1.48, 1.97, 2.47, 2.96, 3.95, 4.44, 4.94, 5.43]}, {"id": "UGC00128", "name": "UGC 128", "desc": "faint disc", "distance_Mpc": 64.5, "Y": 0.8, "Yb": 1.12, "r": [1.25, 3.75, 6.25, 8.76, 11.25, 13.74, 16.22, 18.71, 21.3, 23.79, 26.28, 28.77, 31.25, 33.74, 36.23, 38.82, 41.31, 43.8, 46.28, 48.77, 51.26, 53.75], "v": [34.1, 78.4, 96.9, 108.0, 113.0, 114.0, 121.0, 126.0, 128.0, 129.0, 129.0, 131.0, 131.0, 131.0, 127.0, 126.0, 130.0, 132.0, 134.0, 129.0, 132.0, 125.0], "ev": [18.8, 6.54, 2.44, 1.26, 1.0, 0.86, 0.68, 0.55, 0.63, 0.61, 0.65, 0.73, 0.83, 0.75, 1.24, 1.4, 1.62, 2.01, 2.1, 2.66, 4.67, 5.95], "vgas": [1.71, 4.27, 7.23, 11.57, 13.37, 16.66, 23.15, 30.33, 35.52, 39.51, 42.0, 44.9, 45.1, 43.0, 42.3, 42.4, 41.7, 40.21, 38.81, 37.11, 35.72, 34.72], "vdisk": [29.4, 49.15, 50.52, 51.47, 53.63, 57.25, 57.75, 55.23, 52.6, 50.52, 47.75, 45.88, 43.92, 42.1, 40.43, 38.83, 37.43, 36.18, 35.02, 33.97, 33.04, 32.1], "vbul": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], "sbdisk": [81.19, 28.11, 15.91, 10.69, 8.58, 6.03, 3.5, 2.13, 1.35, 0.8, 0.59, 0.38, 0.25, 0.17, 0.11, 0.07, 0.05, 0.03, 0.02, 0.01, 0.01, 0.0], "sbbul": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], "halo_rc": 3.028, "halo_Vinf": 125.7, "tracers": [11.25, 16.22, 21.3, 28.77, 31.25, 41.31, 43.8, 48.77]}]</script>
+<script>
+"use strict";
+// ---------- constants & helpers ----------
+const KLY = 3.26156;              // thousand light-years per kpc
+const G = 4.30091e-6;             // kpc (km/s)^2 / Msun
+const KMS = 1.0227e-3;            // 1 km/s in kpc per Myr
+const KV = KMS * KLY;             // 1 km/s in kly per Myr
+const TAU = Math.PI * 2, SQ2 = Math.SQRT2;
+const $ = s => document.querySelector(s);
+const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+const C = {star:css('--star'), vis:css('--vis'), data:css('--data'), dm:css('--dm'), total:css('--total'),
+           muted:css('--muted'), line:css('--line'), text:css('--text')};
+const fmtM = m => m >= 10 ? Math.round(m).toString() : m >= 1 ? m.toFixed(1) : m.toFixed(2);   // billions of Suns
+function rgba(hex, a){ const n = parseInt(hex.replace('#',''), 16); return `rgba(${n>>16&255},${n>>8&255},${n&255},${a})`; }
+function mulberry(seed){ return () => { seed |= 0; seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed);
+  t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+const gauss = rnd => Math.sqrt(-2*Math.log(1 - rnd())) * Math.cos(TAU*rnd());
+function interp(xs, ys, x){
+  if (x <= xs[0]) return ys[0] * x / xs[0];
+  if (x >= xs[xs.length-1]) return ys[ys.length-1];
+  let i = 1; while (xs[i] < x) i++;
+  const t = (x - xs[i-1]) / (xs[i] - xs[i-1]); return ys[i-1] + t*(ys[i]-ys[i-1]);
+}
+const vFromM = (M, rkly) => Math.sqrt(G * M / (rkly / KLY));   // M in Msun, r in kly -> km/s
+const MFromV = (v, rkly) => v*v * (rkly / KLY) / G;             // -> Msun
+const omega = (v, rkly) => v * KMS / (rkly / KLY);              // rad per Myr
+const ease = t => t < 0 ? 0 : t > 1 ? 1 : t*t*(3 - 2*t);
+function niceCeil(x, list = [1, 1.2, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10]){
+  const p = Math.pow(10, Math.floor(Math.log10(x))); for (const m of list) if (m*p >= x*(1 - 1e-9)) return m*p; return 10*p; }
+const tickStep = max => niceCeil(max/6, [1, 2, 2.5, 5, 10]);
+const lyText = kly => `${(Number(kly.toPrecision(2))*1000).toLocaleString()} light-years`;   // 2 significant figures
+
+// ---------- state ----------
+// tabs: 'toy' | 'real' (NGC 3198, guided four steps) | 'fit' (the other galaxies: straight to fitting)
+const S = { mode: 'toy', playing: true, t: 0, tspeed: 1, probe: null, realistic: false,
+  toy: { M: 100, a: 20 }, re: { step: 1, hM: 0, hR: 30, sweepT: null }, fit: { hM: 0, hR: 30 }, fitIdx: 1, gal: -1 };
+const H = () => S.mode === 'fit' ? S.fit : S.re;              // invisible-matter settings of the current tab
+const stepNow = () => S.mode === 'fit' ? 4 : S.re.step;
+const onGalaxyTab = () => S.mode !== 'toy';
+const SWEEP_LEN = 4.0, SWEEP_FADE = 0.6;        // seconds
+
+// ---------- toy galaxy ----------
+// total mass M spread so that the mass inside r grows in step with r, out to an edge a
+// (density ~ 1/r^2 with a tiny core) -> flat rotation curve inside the edge, falling speeds outside it
+const TOY_RMAX = 55, TOY_TRACERS = [5,10,15,20,25,30,35,40,45,50], TOY_MYR_PER_S = 10, TOY_TRAIL = 12;
+const CORE = 0.5, mIso = r => r - CORE*Math.atan(r/CORE);
+const toyMass = r => S.toy.M*1e9 * mIso(Math.min(r, S.toy.a)) / mIso(S.toy.a);
+const TOY_DOTS_PER_BN = 20;   // one dot = 50 million Suns
+const toyV = r => vFromM(toyMass(r), Math.max(r, 0.05));
+const toyDots = (() => { const rnd = mulberry(42); return Array.from({length: 200*TOY_DOTS_PER_BN}, () => ({u: 0.004 + 0.996*rnd(), a: rnd()*TAU,
+  s: 1.1 + rnd()*0.8, al: 0.4 + 0.5*rnd(), c: rnd() < 0.75 ? '#ffe9c2' : '#e2eaff'})); })();
+const toyR = d => d.u * S.toy.a;
+const toyN = () => Math.round(TOY_DOTS_PER_BN * S.toy.M);
+const toyAng = (() => { const rnd = mulberry(7); return TOY_TRACERS.map(() => rnd()*TAU); })();
+
+// ---------- real galaxies ----------
+const GALS = JSON.parse($('#galData').textContent);
+let D, RMAXK, VIEW_R, PX, PY, MYR_PER_S, TRAIL, M_DOT, SCALE, BEST_M, HR_MIN, HR_MAX, DT_MAX, RE_TRACERS, RC, VLAST, VVLAST;
+let disc = [], haloDots = [], FH_R = [], FH_V = [], reGhost = [], reReal = [];
+let bulgeP = null, haloP = null;   // realistic view: 3D particles for the bulge and the invisible matter
+// invisible matter: like the toy galaxy, the mass inside r grows with r out to an edge (hR), with a small core (best-fit rc).
+// sliders: hM = invisible mass inside the last measured point (billion Suns), hR = edge (kly)
+const fH = x => x - RC*Math.atan(x/RC);
+const haloTot = () => { const h = H(); return h.hM*1e9 * (h.hR > RMAXK ? fH(h.hR)/fH(RMAXK) : 1); };   // total out to the edge
+const haloEnc = r => { const h = H(); return haloTot() * fH(Math.min(r, h.hR)) / fH(h.hR); };
+const vHalo = r => r <= 0 ? 0 : vFromM(haloEnc(r), r);
+const reVis = r => interp(D.rk, D.vvis, r);
+const reObs = r => interp(D.rk, D.v, r);
+const reModel = r => Math.sqrt(reVis(r)**2 + vHalo(r)**2);
+// circular speeds extended beyond the data as if no more mass (used by the realistic 3D orbits)
+const vObsExt = r => r <= RMAXK ? reObs(r) : VLAST * Math.sqrt(RMAXK/r);
+const vVisExt = r => r <= RMAXK ? reVis(r) : VVLAST * Math.sqrt(RMAXK/r);
+const vModelExt = r => Math.sqrt(vVisExt(r)**2 + vHalo(r)**2);
+function fHinv(y){ let lo = 0, hi = FH_V.length - 1; while (hi - lo > 1) { const mid = (lo + hi) >> 1; FH_V[mid] < y ? lo = mid : hi = mid; }
+  const t = (y - FH_V[lo]) / Math.max(1e-12, FH_V[hi] - FH_V[lo]); return FH_R[lo] + t*(FH_R[hi] - FH_R[lo]); }
+// sample radii (kly) from an enclosed-mass function M(<r) on [0, rmax]
+function sampleR(Menc, rmax, n, rnd){
+  const R = [], Cm = []; let acc = 0, prev = 0, dr = rmax/600;
+  for (let r = 0; r <= rmax + 1e-9; r += dr) { const m = Math.max(prev, Menc(r)); acc += m - prev; prev = m; R.push(r); Cm.push(acc); }
+  return Array.from({length: n}, () => { const u = rnd() * acc; let i = 1; while (Cm[i] < u) i++;
+    const t = (u - Cm[i-1]) / Math.max(1e-30, Cm[i] - Cm[i-1]); return R[i-1] + t*(R[i] - R[i-1]); });
+}
+const lineUpAngles = () => RE_TRACERS.map((_, i) => 0.4 + i * 0.77);
+
+// build everything that depends on the galaxy (does not touch the tabs' fitting progress)
+function loadGalaxy(idx){
+  if (S.gal === idx) return false;
+  S.gal = idx; D = GALS[idx];
+  D.rk = D.r.map(r => r * KLY);
+  D.vvis = D.r.map((_, k) => Math.sqrt(Math.max(0, D.vgas[k]*Math.abs(D.vgas[k]) + D.Y*D.vdisk[k]**2 + D.Yb*D.vbul[k]**2)));
+  const n = D.r.length; RMAXK = D.rk[n-1]; VIEW_R = RMAXK * 1.06; VLAST = D.v[n-1]; VVLAST = D.vvis[n-1];
+  RC = D.halo_rc * KLY;
+  PX = niceCeil(RMAXK * 1.02); PY = niceCeil(1.1 * Math.max(...D.v.map((v, k) => v + D.ev[k])));
+  const period = TAU * (RMAXK/KLY) / (VLAST*KMS);           // outer orbit, Myr
+  MYR_PER_S = period / 45; TRAIL = period / 22;
+  DT_MAX = 0.12 / Math.max(...D.rk.map((r, k) => omega(Math.max(D.v[k], D.vvis[k]), r)));
+  SCALE = [1, 2, 5, 10, 20, 50, 100, 200].reduce((b, x) => Math.abs(x - VIEW_R/3) < Math.abs(b - VIEW_R/3) ? x : b, 1);
+  RE_TRACERS = D.tracers.map(r => r * KLY);
+  reGhost = lineUpAngles(); reReal = reGhost.slice(); S.t = 0; S.probe = null;
+  const fk = x => x - D.halo_rc*Math.atan(x/D.halo_rc);
+  const bestRaw = D.halo_Vinf**2 * fk(D.r[n-1]) / G / 1e9;
+  const hmMax = niceCeil(2.2 * bestRaw), hmStep = hmMax / 100;
+  BEST_M = Math.round(bestRaw / hmStep) * hmStep;
+  HR_MIN = 0.07 * RMAXK; HR_MAX = 1.04 * RMAXK;
+  const hm = $('#hmass'), hr = $('#hspread');
+  hm.max = hmMax; hm.step = hmStep; hr.min = HR_MIN; hr.max = HR_MAX; hr.step = (HR_MAX - HR_MIN) / 140;
+  FH_R = Array.from({length: 2001}, (_, k) => k * HR_MAX * 1.5 / 2000); FH_V = FH_R.map(fH);
+  // one dot = M_DOT Suns: ~900 visible dots, at most ~12000 invisible ones
+  const Mstar = r => D.Y * interp(D.rk, D.vdisk, r)**2 * (r/KLY) / G;
+  const Mbul = r => D.Yb * interp(D.rk, D.vbul, r)**2 * (r/KLY) / G;
+  const Mgas = r => { const g = interp(D.rk, D.vgas, r); return Math.max(0, g*Math.abs(g) * (r/KLY) / G); };
+  const Mvis = MFromV(VVLAST, RMAXK), haloMax = hmMax*1e9 * fH(HR_MAX)/fH(RMAXK);
+  M_DOT = Math.max(Mvis / 900, haloMax / 12000);
+  // visible dots: simple radius (spherical-equivalent mass, as the readouts use) + realistic radius (measured light profile)
+  const rnd = mulberry(1000 + idx);
+  const nS = Math.round(Mstar(RMAXK)/M_DOT), nB = Math.round(Mbul(RMAXK)/M_DOT), nG = Math.round(Mgas(RMAXK)/M_DOT);
+  const sbR = k => D.sbdisk[k] * D.r[k];   // thin-disc light per unit radius
+  const realStar = sampleR(r => { let a = 0; for (let k = 1; k < n && D.rk[k] <= r; k++) a += 0.5*(sbR(k) + sbR(k-1))*(D.r[k]-D.r[k-1]); return a; }, RMAXK, nS, rnd);
+  const simpleStar = sampleR(Mstar, RMAXK, nS, rnd), simpleBul = sampleR(Mbul, RMAXK, nB, rnd), simpleGas = sampleR(Mgas, RMAXK, nG, rnd);
+  disc = [];
+  simpleStar.forEach((rs, k) => disc.push({kind: 'star', rs, rr: realStar[k], a: rnd()*TAU, A: 0.03 + 0.09*rnd(), psi: rnd()*TAU,
+    s: 1.1 + rnd()*0.8, c: rnd() < 0.75 ? '#ffe9c2' : '#e2eaff', al: 0.45 + 0.45*rnd()}));
+  simpleBul.forEach(rs => disc.push({kind: 'bulge', rs, rr: rs, a: rnd()*TAU, A: 0, psi: 0, s: 1.1 + rnd()*0.8, c: '#ffdca8', al: 0.5 + 0.4*rnd()}));
+  simpleGas.forEach(rs => disc.push({kind: 'gas', rs, rr: rs, a: rnd()*TAU, A: 0.01 + 0.03*rnd(), psi: rnd()*TAU,
+    s: 1.3 + rnd()*0.8, c: '#86bbff', al: 0.45 + 0.35*rnd()}));
+  haloDots = Array.from({length: Math.ceil(haloMax / M_DOT)}, () => ({u: rnd(), a: rnd()*TAU, s: 1.1 + rnd()*0.8, al: 0.35 + 0.35*rnd(), r: 0}));
+  bulgeP = null; haloP = null;
+  return true;
+}
+const haloN = () => Math.min(haloDots.length, Math.round(haloTot() / M_DOT));
+function placeHalo(){ const top = fH(H().hR); for (const d of haloDots) d.r = fHinv(d.u * top); }
+
+// ---------- realistic view: 3D orbits for the bulge and the invisible matter ----------
+function makeParticles(radii, vcirc, sigFac, seed){
+  const rnd = mulberry(seed), n = radii.length, P = {n, x: new Float64Array(n), y: new Float64Array(n), z: new Float64Array(n),
+    vx: new Float64Array(n), vy: new Float64Array(n), vz: new Float64Array(n), vcirc, sigFac, rnd};
+  for (let i = 0; i < n; i++) spawn(P, i, radii[i]);
+  return P;
+}
+function spawn(P, i, r){   // random direction, isotropic random velocity ~ circular speed / sigFac
+  const rnd = P.rnd, cz = 2*rnd() - 1, ph = rnd()*TAU, sz = Math.sqrt(1 - cz*cz), sig = P.vcirc(Math.max(r, 0.05)) * KV / P.sigFac;
+  P.x[i] = r*sz*Math.cos(ph); P.y[i] = r*sz*Math.sin(ph); P.z[i] = r*cz;
+  P.vx[i] = sig*gauss(rnd); P.vy[i] = sig*gauss(rnd); P.vz[i] = sig*gauss(rnd);
+}
+function stepParticles(P, dt){   // leapfrog in the spherical potential with circular speed vcirc(r)
+  for (let i = 0; i < P.n; i++) {
+    let x = P.x[i], y = P.y[i], z = P.z[i], r = Math.hypot(x, y, z) + 1e-6;
+    let v = P.vcirc(r) * KV, a = v*v / (r*r);
+    P.vx[i] -= 0.5*dt*a*x; P.vy[i] -= 0.5*dt*a*y; P.vz[i] -= 0.5*dt*a*z;
+    x += dt*P.vx[i]; y += dt*P.vy[i]; z += dt*P.vz[i];
+    r = Math.hypot(x, y, z) + 1e-6; v = P.vcirc(r) * KV; a = v*v / (r*r);
+    P.vx[i] -= 0.5*dt*a*x; P.vy[i] -= 0.5*dt*a*y; P.vz[i] -= 0.5*dt*a*z;
+    P.x[i] = x; P.y[i] = y; P.z[i] = z;
+    if (r > 3*VIEW_R) spawn(P, i, P.respawnR ? P.respawnR() : VIEW_R*P.rnd());
+  }
+}
+function initBulge(){
+  const rad = disc.filter(d => d.kind === 'bulge').map(d => d.rs);
+  bulgeP = rad.length ? makeParticles(rad, vObsExt, 2.2, 4242) : null;
+}
+function initHalo(){
+  const n = haloN(), rnd = mulberry(999), top = fH(H().hR), rad = [];
+  for (let i = 0; i < n; i++) rad.push(fHinv(rnd() * top));
+  haloP = makeParticles(rad, vModelExt, SQ2, 777);
+  haloP.respawnR = () => fHinv(haloP.rnd() * fH(H().hR));
+}
+function refreshParticles(){   // keep the realistic particles in sync with the toggle, tab, step and sliders
+  if (!S.realistic || !onGalaxyTab()) { bulgeP = null; haloP = null; return; }
+  if (!bulgeP) initBulge();
+  if (stepNow() >= 4) initHalo(); else haloP = null;
+}
+
+// ---------- canvases ----------
+const view = $('#view'), plot = $('#plot');
+const cv = { view: {ctx: view.getContext('2d'), W: 0, H: 0}, plot: {ctx: plot.getContext('2d'), W: 0, H: 0} };
+function fit(el, o){ const r = el.getBoundingClientRect(), d = window.devicePixelRatio || 1;
+  el.width = Math.max(1, Math.round(r.width*d)); el.height = Math.max(1, Math.round(r.height*d));
+  o.ctx.setTransform(d, 0, 0, d, 0, 0); o.W = r.width; o.H = r.height; }
+new ResizeObserver(() => { fit(view, cv.view); fit(plot, cv.plot); draw(); }).observe(document.body);
+
+const viewR = () => S.mode === 'toy' ? TOY_RMAX : VIEW_R;
+function viewGeom(){ const {W, H} = cv.view; return {cx: W/2, cy: H/2, s: (Math.min(W, H)/2 - 10) / viewR()}; }
+function plotGeom(){
+  const {W, H} = cv.plot, m = {l: 64, r: 18, t: 16, b: 52};
+  const xmax = S.mode === 'toy' ? TOY_RMAX : PX, ymax = S.mode === 'toy' ? 600 : PY;
+  return {m, xmax, ymax, W, H, X: x => m.l + x/xmax*(W-m.l-m.r), Y: y => H - m.b - y/ymax*(H-m.t-m.b),
+          invX: px => (px - m.l)/(W-m.l-m.r)*xmax};
+}
+
+// sweep (NGC 3198 step 2): a counting circle grows outward, drawing the prediction as it goes
+const sweepAge = () => S.re.sweepT == null ? null : (performance.now() - S.re.sweepT) / 1000;
+function sweepR(){ const e = sweepAge(); return e == null ? null : e >= SWEEP_LEN ? RMAXK : ease(e / SWEEP_LEN) * RMAXK; }
+const sweeping = () => S.mode === 'real' && S.re.sweepT != null && sweepAge() < SWEEP_LEN + SWEEP_FADE;
+
+// ---------- drawing: galaxy view ----------
+function drawStar(P, r, ang, v, trailMyr, color, predicted){
+  const {ctx} = cv.view, span = Math.min(5.6, omega(v, r) * trailMyr), N = 22;   // trail arc length ∝ speed
+  if (predicted) {
+    ctx.setLineDash([7, 6]); ctx.lineWidth = 2.2; ctx.strokeStyle = rgba(color, 0.85); ctx.beginPath();
+    for (let k = 0; k <= N; k++) { const [x, y] = P(r, ang - span*k/N); k ? ctx.lineTo(x, y) : ctx.moveTo(x, y); }
+    ctx.stroke(); ctx.setLineDash([]);
+    const [x, y] = P(r, ang); ctx.strokeStyle = color; ctx.lineWidth = 1.8;
+    ctx.beginPath(); ctx.arc(x, y, 4, 0, TAU); ctx.stroke();
+  } else {
+    ctx.lineWidth = 2.4; ctx.lineCap = 'round';
+    for (let k = 0; k < N; k++) { const [x0, y0] = P(r, ang - span*(k+1)/N), [x1, y1] = P(r, ang - span*k/N);
+      ctx.strokeStyle = rgba(color, 0.8*(1 - k/N)); ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); ctx.stroke(); }
+    const [x, y] = P(r, ang);
+    ctx.save(); ctx.shadowColor = color; ctx.shadowBlur = 6; ctx.fillStyle = '#ffffff';
+    ctx.beginPath(); ctx.arc(x, y, 2.6, 0, TAU); ctx.fill(); ctx.restore();
+  }
+}
+function scaleBar(g, lenKly){ const {ctx, W, H} = cv.view, x1 = W - 16, x0 = x1 - lenKly*g.s, y = H - 16;
+  ctx.strokeStyle = 'rgba(238,241,248,.75)'; ctx.lineWidth = 2; ctx.beginPath();
+  ctx.moveTo(x0, y); ctx.lineTo(x1, y); ctx.moveTo(x0, y-5); ctx.lineTo(x0, y+5); ctx.moveTo(x1, y-5); ctx.lineTo(x1, y+5); ctx.stroke();
+  ctx.fillStyle = 'rgba(238,241,248,.8)'; ctx.font = '13px system-ui,sans-serif'; ctx.textAlign = 'right'; ctx.textBaseline = 'bottom';
+  ctx.fillText(lyText(lenKly), x1, y - 7); }
+function circle(g, rk, fillA){ const {ctx} = cv.view, R = rk * g.s;
+  ctx.fillStyle = `rgba(90,209,255,${fillA})`; ctx.beginPath(); ctx.arc(g.cx, g.cy, R, 0, TAU); ctx.fill();
+  ctx.setLineDash([6, 6]); ctx.strokeStyle = 'rgba(90,209,255,0.9)'; ctx.lineWidth = 1.6;
+  ctx.beginPath(); ctx.arc(g.cx, g.cy, R, 0, TAU); ctx.stroke(); ctx.setLineDash([]); }
+function drawParticles(P, g, color, alpha, size){ const {ctx} = cv.view; ctx.fillStyle = rgba(color, alpha);
+  for (let i = 0; i < P.n; i++) ctx.fillRect(g.cx + P.x[i]*g.s, g.cy - P.y[i]*g.s, size, size); }
+
+function drawView(){
+  const {ctx, W, H} = cv.view, g = viewGeom(); if (!W) return;
+  ctx.fillStyle = '#05070d'; ctx.fillRect(0, 0, W, H);
+  for (const b of bgStars) { ctx.fillStyle = `rgba(255,255,255,${b.a})`; ctx.fillRect(b.x*W, b.y*H, b.s, b.s); }
+  const P = (r, a) => [g.cx + r*g.s*Math.cos(a), g.cy - r*g.s*Math.sin(a)];
+
+  if (S.mode === 'toy') {
+    for (let i = 0, n = toyN(); i < n; i++) { const d = toyDots[i], [x, y] = P(toyR(d), d.a);
+      ctx.fillStyle = rgba(d.c, d.al); ctx.fillRect(x, y, d.s, d.s); }
+    TOY_TRACERS.forEach((r, i) => drawStar(P, r, toyAng[i], toyV(r), TOY_TRAIL, C.star, false));
+    scaleBar(g, 10);
+  } else {
+    const st = stepNow(), real = S.realistic, sr = sweepR(), e = S.mode === 'real' ? sweepAge() : null;
+    if (st >= 4) {   // invisible matter: same mass per dot as the visible
+      if (real) { if (haloP) drawParticles(haloP, g, '#b98cff', 0.5, 1.4); }
+      else for (let i = 0, n = haloN(); i < n; i++) { const d = haloDots[i], [x, y] = P(d.r, d.a);
+        ctx.fillStyle = `rgba(185,140,255,${d.al})`; ctx.fillRect(x, y, d.s, d.s); }
+    }
+    for (const d of disc) {
+      if (real && d.kind === 'bulge') continue;   // realistic: the bulge is drawn as 3D particles
+      let x, y;
+      if (real) { const r = d.rr * (1 + d.A*Math.cos(d.psi)); [x, y] = P(r, d.a - SQ2*d.A*Math.sin(d.psi)); }   // epicycle
+      else [x, y] = P(d.rs, d.a);
+      ctx.fillStyle = rgba(d.c, d.al); ctx.fillRect(x, y, d.s, d.s);
+    }
+    if (real && bulgeP) drawParticles(bulgeP, g, '#ffdca8', 0.75, 1.6);
+    if (S.mode === 'real' && sr != null && e < SWEEP_LEN + SWEEP_FADE) circle(g, sr, 0.07 * (1 - Math.max(0, e - SWEEP_LEN)/SWEEP_FADE));
+    const orbitA = st < 2 ? 0 : e == null ? 1 : Math.max(0, Math.min(1, (e - SWEEP_LEN)/SWEEP_FADE));
+    if (orbitA > 0.01) {
+      ctx.save(); ctx.globalAlpha = orbitA;
+      RE_TRACERS.forEach((r, i) => {
+        drawStar(P, r, reGhost[i], st >= 4 ? reModel(r) : reVis(r), TRAIL, st >= 4 ? C.total : C.vis, true);
+        if (st >= 3) drawStar(P, r, reReal[i], reObs(r), TRAIL, C.data, false);
+      });
+      ctx.restore();
+    }
+    scaleBar(g, SCALE);
+  }
+  if (S.probe != null && !sweeping()) circle(g, S.probe, 0.06);
+}
+
+// ---------- drawing: plot ----------
+function drawPlot(){
+  const {ctx} = cv.plot, g = plotGeom(), {W, H, m} = g; if (!W) return;
+  ctx.clearRect(0, 0, W, H);
+  ctx.font = '14px system-ui,sans-serif'; ctx.fillStyle = C.muted; ctx.strokeStyle = C.line; ctx.lineWidth = 1;
+  const ystep = S.mode === 'toy' ? 100 : tickStep(g.ymax), xstep = S.mode === 'toy' ? 10 : tickStep(g.xmax);
+  ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
+  for (let y = 0; y <= g.ymax + 1e-9; y += ystep) { ctx.beginPath(); ctx.moveTo(m.l, g.Y(y)); ctx.lineTo(W-m.r, g.Y(y)); ctx.stroke(); ctx.fillText(+y.toFixed(1), m.l-8, g.Y(y)); }
+  ctx.textAlign = 'center'; ctx.textBaseline = 'top';
+  for (let x = 0; x <= g.xmax + 1e-9; x += xstep) ctx.fillText(+x.toFixed(1), g.X(x), H-m.b+8);
+  ctx.font = '15px system-ui,sans-serif'; ctx.fillStyle = C.text;
+  ctx.fillText('Distance from centre (thousand light-years)', (m.l + W - m.r)/2, H - 24);
+  ctx.save(); ctx.translate(18, (m.t + H - m.b)/2); ctx.rotate(-Math.PI/2); ctx.textBaseline = 'middle';
+  ctx.fillText('Orbit speed (km/s)', 0, 0); ctx.restore();
+
+  ctx.save(); ctx.beginPath(); ctx.rect(m.l, m.t-2, W-m.l-m.r, H-m.t-m.b+2); ctx.clip();
+  const curve = (f, color, width, dash, x0, x1) => { if (x1 <= x0) return;
+    ctx.strokeStyle = color; ctx.lineWidth = width; ctx.setLineDash(dash || []); ctx.beginPath();
+    for (let k = 0; k <= 300; k++) { const x = x0 + (x1-x0)*k/300, px = g.X(x), py = g.Y(f(x)); k ? ctx.lineTo(px, py) : ctx.moveTo(px, py); }
+    ctx.stroke(); ctx.setLineDash([]); };
+  const dot = (x, y, color, r) => { ctx.fillStyle = color; ctx.beginPath(); ctx.arc(g.X(x), g.Y(y), r, 0, TAU); ctx.fill(); };
+  if (S.mode === 'toy') {
+    curve(toyV, rgba(C.star, 0.95), 3, null, 0.6, TOY_RMAX);
+    for (const r of TOY_TRACERS) dot(r, toyV(r), C.star, 4.5);
+  } else {
+    const st = stepNow(), x0 = RMAXK*0.003;
+    if (st >= 4 && haloTot() > 0) { curve(vHalo, C.dm, 2.5, [8, 6], x0, PX); curve(reModel, C.total, 3, null, x0, RMAXK); }   // (H is the canvas height here, so use haloTot)
+    if (st >= 2) { const sr = S.mode === 'real' ? sweepR() : null, xr = sr == null ? RMAXK : sr;
+      curve(reVis, C.vis, 3.5, null, x0, xr);
+      if (sr != null && sweepAge() < SWEEP_LEN) dot(xr, reVis(xr), C.vis, 6); }
+    if (st >= 3) {
+      ctx.strokeStyle = rgba(C.data, 0.8); ctx.lineWidth = 1.5;
+      D.rk.forEach((r, i) => { const x = g.X(r);
+        ctx.beginPath(); ctx.moveTo(x, g.Y(D.v[i]-D.ev[i])); ctx.lineTo(x, g.Y(D.v[i]+D.ev[i])); ctx.stroke();
+        dot(r, D.v[i], C.data, 3.6); });
+    }
+  }
+  const px = sweeping() ? sweepR() : S.probe;
+  if (px != null) { const x = g.X(px); ctx.strokeStyle = 'rgba(90,209,255,0.6)'; ctx.setLineDash([5, 5]); ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.moveTo(x, m.t); ctx.lineTo(x, H-m.b); ctx.stroke(); ctx.setLineDash([]); }
+  ctx.restore();
+}
+
+// ---------- text ----------
+function updateReadout(){
+  const out = $('#readout'), sw = sweeping(), r = sw ? sweepR() : S.probe, st = stepNow();
+  let html = '';
+  if (r != null) {
+    if (S.mode === 'toy') html = `Inside: <b>${fmtM(toyMass(r)/1e9)} billion Suns</b> → <b>${Math.round(toyV(r))} km/s</b>`;
+    else if (st === 1) html = `Visible mass inside: <b>${fmtM(MFromV(reVis(r), r)/1e9)} billion Suns</b>`;
+    else if (st === 2 || sw) html = `Visible mass inside: <b>${fmtM(MFromV(reVis(r), r)/1e9)} billion Suns</b> → <b>${Math.round(reVis(r))} km/s</b>`;
+    else if (r <= RMAXK) html = `Inside: visible <b>${fmtM(MFromV(reVis(r), r)/1e9)}</b>, measured <b>${fmtM(MFromV(reObs(r), r)/1e9)}</b> billion Suns`;
+  }
+  out.classList.toggle('hidden', !html); if (html) out.innerHTML = html;
+}
+function updateChrome(){
+  const gal = onGalaxyTab(), st = stepNow(), bd = $('#badge');
+  $('#clock').textContent = gal && st === 1 ? '' : `${Math.round(S.t).toLocaleString()} million years`;
+  if (!gal || st === 1) bd.classList.add('hidden');
+  else { bd.className = 'badge ' + (st === 2 ? 'pred' : 'meas');
+    bd.textContent = st === 2 ? 'PREDICTION' : st === 3 ? 'MEASURED vs PREDICTED' : S.mode === 'fit' ? 'MEASURED vs PREDICTION' : 'MEASURED vs NEW PREDICTION'; }
+  const L = [];
+  if (gal) {
+    if (st === 1) L.push(`<span><i class="dot" style="background:#ffe9c2"></i>Stars</span>`, `<span><i class="dot" style="background:#86bbff"></i>Gas</span>`);
+    if (st >= 2) L.push(`<span><i style="border-color:${C.vis}"></i>${S.mode === 'fit' ? 'Visible matter' : 'Prediction: visible matter only'}</span>`);
+    if (st >= 3) L.push(`<span><i class="dot" style="background:${C.data}"></i>Measured</span>`);
+    if (st >= 4) L.push(`<span><i class="dot" style="background:#b98cff"></i><i class="dash" style="border-color:${C.dm}"></i>Invisible matter</span>`, `<span><i style="border-color:${C.total}"></i>Visible + invisible</span>`);
+  }
+  $('#legend').innerHTML = L.join('');
+  const status = $('#status');
+  if (gal && st === 4) {
+    const h = H(), mv = MFromV(reVis(RMAXK), RMAXK)/1e9, mh = haloEnc(RMAXK)/1e9;
+    const meanRes = (f0, f1) => { const pts = D.rk.map((r, i) => [r, D.v[i]]).filter(p => p[0] >= f0*RMAXK && p[0] <= f1*RMAXK);
+      return pts.length ? pts.reduce((a, [r, v]) => a + reModel(r) - v, 0) / pts.length : 0; };
+    const inner = meanRes(0.1, 0.35), outer = meanRes(0.5, 1.01), tol = Math.max(5, 0.04*VLAST);
+    // hint points toward the best match: mass ~BEST_M, edge at least as far out as the measurements
+    const dm = Math.log(Math.max(h.hM, 1e-3) / BEST_M) / 0.1, dr = h.hR < RMAXK ? Math.log(h.hR / RMAXK) / 0.15 : 0;
+    const fitTxt = Math.abs(inner) < tol && Math.abs(outer) < tol ? '<span class="fit good">Match</span>'
+      : -dr > Math.abs(dm) ? '<span class="fit high">Spread it out more</span>'
+      : dm > 0 ? '<span class="fit high">Too much mass</span>' : '<span class="fit low">Not enough mass</span>';
+    status.innerHTML = h.hM <= 0 ? fitTxt : `${fitTxt} · invisible <b>${fmtM(mh)}</b> billion Suns${mh > 0.01*mv ? ` = <b>${(mh/mv).toFixed(1)}×</b> the visible` : ''}`;
+    status.classList.remove('hidden');
+  } else status.classList.add('hidden');
+  const md = (gal ? M_DOT : 1e9/TOY_DOTS_PER_BN) / 1e6;
+  $('#footer').innerHTML = `One dot = ${md >= 10 ? Math.round(md) : md.toFixed(1)} million Suns.` + (gal ?
+    ` ${D.name}: ${Math.round(D.distance_Mpc*3.26156)} million light-years away. Data: SPARC (Lelli, McGaugh &amp; Schombert 2016). Visible mass uses the heaviest stars the data allow.` : '');
+}
+function draw(){ drawView(); drawPlot(); updateReadout(); updateChrome(); }
+
+// ---------- controls ----------
+function bindSlider(id, fmt, set){ const el = $('#' + id), o = $('#' + id + 'O');
+  const upd = () => { set(+el.value); if (o) o.textContent = fmt(+el.value); if (D) draw(); };
+  el.addEventListener('input', upd); el._upd = upd; return el; }
+const massEl = bindSlider('mass', v => `${v} billion Suns`, v => S.toy.M = v);
+const spreadEl = bindSlider('spread', v => lyText(v).replace(' light-years', ' ly'), v => S.toy.a = v);
+const hmEl = bindSlider('hmass', v => `${fmtM(v)} billion Suns`, v => { H().hM = v; if (haloP) initHalo(); });
+const hrEl = bindSlider('hspread', v => lyText(v).replace(' light-years', ' ly'), v => { H().hR = v; placeHalo(); if (haloP) initHalo(); });
+const tsEl = bindSlider('tspeed', null, v => S.tspeed = v);
+for (const el of [hmEl, hrEl]) el.addEventListener('change', () => { reGhost = reReal.slice(); });   // on release: line the prediction up again
+function setHalo(m, r){ hmEl.value = m; hrEl.value = r; hmEl._upd(); hrEl._upd(); }
+const syncSliders = () => setHalo(H().hM, H().hR);
+$('#bestFit').onclick = () => { setHalo(BEST_M, HR_MAX); reGhost = reReal.slice(); };
+
+function updateControls(){
+  const m = S.mode, st = stepNow();
+  for (const [id, mm] of [['tabToy', 'toy'], ['tabReal', 'real'], ['tabFit', 'fit']]) $('#' + id).classList.toggle('on', m === mm);
+  $('#ctlToy').classList.toggle('hidden', m !== 'toy'); $('#ctlReal').classList.toggle('hidden', m === 'toy');
+  document.querySelectorAll('.stepBtn').forEach(b => { b.classList.toggle('hidden', m !== 'real'); b.classList.toggle('on', +b.dataset.step <= st); });
+  document.querySelectorAll('.haloCtl').forEach(el => el.classList.toggle('hidden', !(m !== 'toy' && st >= 4)));
+  $('#galaxy').classList.toggle('hidden', m !== 'fit'); $('#realistic').classList.toggle('hidden', m === 'toy');
+  $('#realistic').classList.toggle('on', S.realistic);
+}
+document.querySelectorAll('.stepBtn').forEach(b => b.addEventListener('click', () => setStep(+b.dataset.step)));
+function setStep(st){   // NGC 3198 guided steps
+  const prev = S.re.step; S.re.step = st;
+  if (st === 2) { S.re.sweepT = performance.now(); reGhost = lineUpAngles(); S.t = 0; }   // (re)play the counting sweep
+  else if (st < 2) S.re.sweepT = null;
+  if (st >= 3 && prev < 3) { S.re.sweepT = null; reReal = reGhost.slice(); }   // measured stars start alongside the predictions
+  if (st === 4 && prev !== 4) reGhost = reReal.slice();                        // new prediction starts alongside the measured stars
+  if (st < 4) setHalo(0, 0.25 * RMAXK);
+  updateControls(); refreshParticles(); draw();
+}
+function setMode(mode){
+  S.mode = mode; S.probe = null;
+  if (mode === 'real' && loadGalaxy(0)) syncSliders();
+  if (mode === 'fit' && loadGalaxy(S.fitIdx)) { S.fit = {hM: 0, hR: 0.25 * RMAXK}; syncSliders(); }
+  if (mode !== 'toy') { syncSliders(); placeHalo(); }
+  updateControls(); refreshParticles(); draw();
+}
+$('#tabToy').onclick = () => setMode('toy');
+$('#tabReal').onclick = () => setMode('real');
+$('#tabFit').onclick = () => setMode('fit');
+$('#galaxy').innerHTML = GALS.map((g, i) => i ? `<option value="${i}">${g.name} (${g.desc})</option>` : '').join('');
+$('#galaxy').onchange = e => { S.fitIdx = +e.target.value; setMode('fit'); };
+$('#realistic').onclick = () => { S.realistic = !S.realistic; updateControls(); bulgeP = null; refreshParticles(); draw(); };
+$('#play').onclick = () => { S.playing = !S.playing; $('#play').textContent = S.playing ? '❚❚' : '▶'; };
+$('#lineUp').onclick = () => { S.t = 0; toyAng.fill(0); reGhost = RE_TRACERS.map(() => 0); reReal = reGhost.slice(); draw(); };
+
+// pointer: hover/drag anywhere on the galaxy or plot to measure
+function pointerR(e){ const b = view.getBoundingClientRect(), g = viewGeom();
+  return Math.hypot(e.clientX - b.left - g.cx, e.clientY - b.top - g.cy) / g.s; }
+const lim = () => S.mode === 'toy' ? TOY_RMAX : PX;
+const setProbe = r => { S.probe = r > 0.003*lim() && r <= lim() ? r : null; if (!S.playing) draw(); };
+view.addEventListener('pointermove', e => setProbe(pointerR(e)));
+view.addEventListener('pointerdown', e => setProbe(pointerR(e)));
+view.addEventListener('pointerleave', () => setProbe(-1));
+plot.addEventListener('pointermove', e => { const g = plotGeom(), b = plot.getBoundingClientRect(); setProbe(g.invX(e.clientX - b.left)); });
+plot.addEventListener('pointerleave', () => setProbe(-1));
+
+// ---------- animation ----------
+const bgStars = (() => { const rnd = mulberry(11); return Array.from({length: 140}, () => ({x: rnd(), y: rnd(), s: rnd()*1.1+0.2, a: rnd()*0.3+0.05})); })();
+let last = performance.now();
+function tick(now){
+  const dt = Math.min(0.05, (now - last) / 1000); last = now;
+  const sw = sweeping(), inSweep = sw && sweepAge() < SWEEP_LEN;
+  if (S.playing || sw) {
+    const frozen = !S.playing || (S.mode === 'real' && (S.re.step === 1 || inSweep));
+    const myr = frozen ? 0 : dt * S.tspeed * (S.mode === 'toy' ? TOY_MYR_PER_S : MYR_PER_S); S.t += myr;
+    if (S.mode === 'toy') {
+      TOY_TRACERS.forEach((r, i) => toyAng[i] += omega(toyV(r), r) * myr);
+      for (let i = 0, n = toyN(); i < n; i++) { const d = toyDots[i], r = Math.max(toyR(d), 0.3); d.a += omega(toyV(r), r) * myr; }
+    } else if (myr > 0) {
+      const st = stepNow(), vpred = st >= 4 ? reModel : reVis;
+      RE_TRACERS.forEach((r, i) => { reGhost[i] += omega(vpred(r), r) * myr; reReal[i] += omega(reObs(r), r) * myr; });
+      const vdisc = st >= 3 ? reObs : reVis;   // step 2: predicted motion; step 3+: measured
+      for (const d of disc) { const r0 = Math.max(S.realistic ? d.rr : d.rs, 0.002*RMAXK), w = omega(vdisc(r0), r0) * myr;
+        d.a += w; d.psi += SQ2 * w; }                  // epicycle frequency ~ sqrt(2) x orbital (flat curve)
+      if (S.realistic) { const nsub = Math.ceil(myr / DT_MAX), h = myr / nsub;
+        for (let k = 0; k < nsub; k++) { if (bulgeP) stepParticles(bulgeP, h); if (haloP) stepParticles(haloP, h); } }
+    }
+    draw();
+  }
+  requestAnimationFrame(tick);
+}
+loadGalaxy(0); syncSliders();
+massEl._upd(); spreadEl._upd(); tsEl._upd();
+setMode('toy');
+requestAnimationFrame(tick);
+</script>
+</body>
+</html>
